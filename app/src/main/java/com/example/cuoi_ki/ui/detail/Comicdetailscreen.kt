@@ -27,9 +27,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -171,16 +182,39 @@ fun ComicDetailScreen(
     comic: Comic,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    author: String = SAMPLE_AUTHOR,
+    groupName: String = SAMPLE_GROUP,
+    rating: String = SAMPLE_RATING,
+    description: String = SAMPLE_DESCRIPTION,
+    genres: List<Pair<String, Color>> = sampleGenres,
+    externalChapters: List<Chapter>? = null,
+    isFavoriteExternal: Boolean? = null,
+    similarSections: List<Pair<String, List<Comic>>>? = null,
+    latestChapterOf: (Comic) -> String = ::latestChapterText,
     onReadClick: () -> Unit = {},
+    onListenClick: (() -> Unit)? = null,
+    onToggleFavorite: (() -> Unit)? = null,
+    onToggleChapterBookmark: ((Chapter) -> Unit)? = null,
+    downloadedChapters: Set<Int> = emptySet(),
+    downloadingChapters: Set<Int> = emptySet(),
+    onDownloadChapterClick: ((Chapter) -> Unit)? = null,
+    userRating: Int = 0,
+    onRateComic: ((Int) -> Unit)? = null,
     onChapterClick: (Chapter) -> Unit = {},
     onComicClick: (Comic) -> Unit = {},    // bấm vào truyện ở tab "Tương tự"
     onGroupClick: () -> Unit = {}          // bấm vào tên nhóm dịch -> mở màn Nhóm dịch
 ) {
     var selectedTab by rememberSaveable(comic.id) { mutableIntStateOf(0) }
-    var comicBookmarked by rememberSaveable(comic.id) { mutableStateOf(false) }
-    val chapters = remember(comic.id) {
+    var localBookmarked by rememberSaveable(comic.id) { mutableStateOf(false) }
+    var showRatingDialog by rememberSaveable(comic.id) { mutableStateOf(false) }
+    var draftStars by rememberSaveable(comic.id, userRating) {
+        mutableIntStateOf(if (userRating in 1..5) userRating else 5)
+    }
+    val comicBookmarked = isFavoriteExternal ?: localBookmarked
+    val localChapters = remember(comic.id) {
         mutableStateListOf<Chapter>().apply { addAll(sampleChapters(comic.coverUrl)) }
     }
+    val chapters: List<Chapter> = externalChapters ?: localChapters
 
     Box(
         modifier = modifier
@@ -285,12 +319,12 @@ fun ComicDetailScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = SAMPLE_AUTHOR,
+                        text = author,
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 16.sp
                     )
                     Text(
-                        text = "Nhóm dịch: $SAMPLE_GROUP",
+                        text = "Nhóm dịch: $groupName",
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 14.sp,
                         fontStyle = FontStyle.Italic,
@@ -301,7 +335,7 @@ fun ComicDetailScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Lượt thích + điểm đánh giá
+                    // Lượt thích + điểm đánh giá (bấm vào sao để chấm điểm 1-5 sao)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RemoteIcon(url = ICON_HEART_RED, size = 20.dp)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -311,27 +345,38 @@ fun ComicDetailScreen(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        RemoteIcon(url = ICON_STAR, size = 20.dp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = SAMPLE_RATING,
-                            color = RatingYellow,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = onRateComic != null) {
+                                    draftStars = if (userRating in 1..5) userRating else 5
+                                    showRatingDialog = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RemoteIcon(url = ICON_STAR, size = 20.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (userRating > 0) "$rating ($userRating★)" else rating,
+                                color = RatingYellow,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Nút Đọc tiếp + bookmark
+                    // Nút Đọc tiếp + Nghe truyện + Bookmark
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Button(
                             onClick = onReadClick,
-                            modifier = Modifier.size(130.dp, 46.dp),
-                            shape = RoundedCornerShape(23.dp),
+                            modifier = Modifier.size(if (onListenClick != null) 100.dp else 130.dp, 44.dp),
+                            shape = RoundedCornerShape(22.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Navy.copy(alpha = 0.8f),
+                                containerColor = Navy.copy(alpha = 0.85f),
                                 contentColor = Color.White
                             ),
                             contentPadding = PaddingValues(0.dp),
@@ -340,17 +385,41 @@ fun ComicDetailScreen(
                         ) {
                             Text(
                                 text = "Đọc tiếp",
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(10.dp))
+                        if (onListenClick != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Button(
+                                onClick = onListenClick,
+                                modifier = Modifier.size(66.dp, 44.dp),
+                                shape = RoundedCornerShape(22.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RatingYellow,
+                                    contentColor = Navy
+                                ),
+                                contentPadding = PaddingValues(0.dp),
+                                elevation = ButtonDefaults.buttonElevation(0.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Headphones,
+                                    contentDescription = "Nghe truyện",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
 
                         RemoteIcon(
                             url = if (comicBookmarked) ICON_BOOKMARK_YELLOW else ICON_BOOKMARK,
-                            size = 32.dp,
-                            modifier = Modifier.clickable { comicBookmarked = !comicBookmarked },
+                            size = 30.dp,
+                            modifier = Modifier.clickable {
+                                if (onToggleFavorite != null) onToggleFavorite()
+                                else localBookmarked = !localBookmarked
+                            },
                             contentDescription = "Lưu truyện"
                         )
                     }
@@ -389,9 +458,18 @@ fun ComicDetailScreen(
                             itemsIndexed(chapters, key = { _, chapter -> chapter.number }) { index, chapter ->
                                 ChapterItem(
                                     chapter = chapter,
+                                    isDownloaded = chapter.number in downloadedChapters,
+                                    isDownloading = chapter.number in downloadingChapters,
                                     onClick = { onChapterClick(chapter) },
+                                    onDownloadClick = onDownloadChapterClick?.let { cb ->
+                                        { cb(chapter) }
+                                    },
                                     onBookmarkClick = {
-                                        chapters[index] = chapter.copy(isBookmarked = !chapter.isBookmarked)
+                                        if (onToggleChapterBookmark != null) {
+                                            onToggleChapterBookmark(chapter)
+                                        } else {
+                                            localChapters[index] = chapter.copy(isBookmarked = !chapter.isBookmarked)
+                                        }
                                     }
                                 )
                             }
@@ -400,6 +478,8 @@ fun ComicDetailScreen(
                 }
 
                 1 -> IntroTab(
+                    genres = genres,
+                    description = description,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -407,12 +487,79 @@ fun ComicDetailScreen(
 
                 else -> SimilarTab(
                     comic = comic,
+                    sections = similarSections,
+                    latestChapterOf = latestChapterOf,
                     onComicClick = onComicClick,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 )
             }
+        }
+
+        if (showRatingDialog && onRateComic != null) {
+            AlertDialog(
+                onDismissRequest = { showRatingDialog = false },
+                containerColor = PanelFill,
+                titleContentColor = Color.White,
+                textContentColor = Color.White,
+                title = {
+                    Text(
+                        text = "Đánh giá truyện",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp
+                    )
+                },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = comic.title,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 14.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (1..5).forEach { star ->
+                                IconButton(onClick = { draftStars = star }) {
+                                    Icon(
+                                        imageVector = if (star <= draftStars) Icons.Default.Star else Icons.Default.StarBorder,
+                                        contentDescription = "$star sao",
+                                        tint = RatingYellow,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Bạn chọn: $draftStars / 5 sao",
+                            color = RatingYellow,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            onRateComic(draftStars)
+                            showRatingDialog = false
+                        }
+                    ) {
+                        Text("Gửi đánh giá", color = RatingYellow, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRatingDialog = false }) {
+                        Text("Hủy", color = Color.White.copy(alpha = 0.75f))
+                    }
+                }
+            )
         }
     }
 }
@@ -421,7 +568,11 @@ fun ComicDetailScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IntroTab(modifier: Modifier = Modifier) {
+private fun IntroTab(
+    genres: List<Pair<String, Color>>,
+    description: String,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
@@ -442,7 +593,7 @@ private fun IntroTab(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            sampleGenres.forEach { (name, color) ->
+            genres.forEach { (name, color) ->
                 GenreChip(name = name, color = color)
             }
         }
@@ -460,7 +611,7 @@ private fun IntroTab(modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = SAMPLE_DESCRIPTION,
+            text = description,
             color = Color.White.copy(alpha = 0.92f),
             fontSize = 15.sp,
             lineHeight = 24.sp,
@@ -493,33 +644,34 @@ private fun GenreChip(name: String, color: Color) {
 @Composable
 private fun SimilarTab(
     comic: Comic,
+    sections: List<Pair<String, List<Comic>>>?,
+    latestChapterOf: (Comic) -> String,
     onComicClick: (Comic) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // TODO: lọc theo thể loại thật; hiện tạm lấy các truyện khác
-    val others = remember(comic.id) { sampleComics.filter { it.id != comic.id } }
+    val resolvedSections = remember(comic.id, sections) {
+        if (!sections.isNullOrEmpty()) {
+            sections
+        } else {
+            val others = sampleComics.filter { it.id != comic.id }
+            listOf("Siêu nhiên" to others, "Fantasy" to others.reversed())
+        }
+    }
 
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(top = 14.dp, bottom = 140.dp)   // đáy chừa chỗ cho thanh điều hướng
     ) {
-        // Dùng lại ComicSection của Trang chủ
-        ComicSection(
-            title = "Siêu nhiên",
-            comics = others,
-            onComicClick = onComicClick,
-            subtitle = ::latestChapterText
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        ComicSection(
-            title = "Fantasy",
-            comics = others.reversed(),
-            onComicClick = onComicClick,
-            subtitle = ::latestChapterText
-        )
+        resolvedSections.forEachIndexed { idx, (genreTitle, list) ->
+            if (idx > 0) Spacer(modifier = Modifier.height(20.dp))
+            ComicSection(
+                title = genreTitle,
+                comics = list,
+                onComicClick = onComicClick,
+                subtitle = latestChapterOf
+            )
+        }
     }
 }
 
@@ -575,7 +727,10 @@ fun DetailTabs(
 private fun ChapterItem(
     chapter: Chapter,
     onClick: () -> Unit,
-    onBookmarkClick: () -> Unit
+    onBookmarkClick: () -> Unit,
+    isDownloaded: Boolean = false,
+    isDownloading: Boolean = false,
+    onDownloadClick: (() -> Unit)? = null
 ) {
     val shape = RoundedCornerShape(8.dp)
     val textColor = if (chapter.isRead) Color.White.copy(alpha = 0.45f) else Color.White
@@ -607,28 +762,49 @@ private fun ChapterItem(
             contentScale = ContentScale.Crop
         )
 
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
         Text(
             text = "Chương ${chapter.number}",
             color = textColor,
-            fontSize = 17.sp,
+            fontSize = 16.sp,
             fontStyle = if (chapter.isNew) FontStyle.Italic else FontStyle.Normal,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
 
         Text(
             text = chapter.date,
-            color = Color.White,
-            fontSize = 15.sp
+            color = Color.White.copy(alpha = 0.9f),
+            fontSize = 13.sp
         )
+
+        if (onDownloadClick != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            if (isDownloading) {
+                CircularProgressIndicator(
+                    color = RatingYellow,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = if (isDownloaded) Icons.Default.DownloadDone else Icons.Default.Download,
+                    contentDescription = if (isDownloaded) "Đã tải Offline" else "Tải về đọc Offline",
+                    tint = if (isDownloaded) Color(0xFF26CA41) else Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clickable(onClick = onDownloadClick)
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.width(8.dp))
 
         RemoteIcon(
             url = if (chapter.isBookmarked) ICON_BOOKMARK_YELLOW else ICON_BOOKMARK,
-            size = 26.dp,
+            size = 24.dp,
             modifier = Modifier.clickable(onClick = onBookmarkClick),
             contentDescription = "Đánh dấu chương"
         )

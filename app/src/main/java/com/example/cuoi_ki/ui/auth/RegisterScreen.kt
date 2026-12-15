@@ -74,7 +74,10 @@ fun RegisterScreen(
     onLoginClick: () -> Unit = {},
     onSocialOneClick: () -> Unit = {},
     onGoogleClick: () -> Unit = {},
-    onXClick: () -> Unit = {}
+    onXClick: () -> Unit = {},
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    infoMessage: String? = null
 ) {
     var username by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -191,11 +194,23 @@ fun RegisterScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(23.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (!errorMessage.isNullOrBlank() || !infoMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage ?: infoMessage.orEmpty(),
+                    color = if (!errorMessage.isNullOrBlank()) Color(0xFFFF6B6B) else Color(0xFFFFE347),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 35.dp)
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             // Nút Đăng kí: 336 x 48, bo góc 15
             Button(
-                onClick = { onRegisterClick(username, email, password) },
+                onClick = { if (!isLoading) onRegisterClick(username, email, password) },
+                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth(336f / 393f)
                     .height(48.dp),
@@ -208,7 +223,7 @@ fun RegisterScreen(
                 elevation = ButtonDefaults.buttonElevation(0.dp)
             ) {
                 Text(
-                    text = "Đăng kí",
+                    text = if (isLoading) "Đang tạo tài khoản..." else "Đăng kí",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
