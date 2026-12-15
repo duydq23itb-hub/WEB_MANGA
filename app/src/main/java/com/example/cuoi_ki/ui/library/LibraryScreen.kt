@@ -19,7 +19,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.example.cuoi_ki.data.local.OfflineChapterRecord
+import com.example.cuoi_ki.data.model.TranslatorGroupDto
 import com.example.cuoi_ki.ui.components.AssetLinks
 import com.example.cuoi_ki.ui.components.RemoteIcon
 import com.example.cuoi_ki.ui.detail.DetailTabs
@@ -124,7 +131,7 @@ private val TightLines = LineHeightStyle(
     trim = LineHeightStyle.Trim.Both
 )
 
-private val libraryTabs = listOf("GẦN ĐÂY", "THEO DÕI", "YÊU THÍCH")
+private val libraryTabs = listOf("GẦN ĐÂY", "THEO DÕI", "YÊU THÍCH", "TẢI VỀ")
 private val followSubTabs = listOf("TRUYỆN", "NHÓM DỊCH")
 
 // ---------------- Bản bọc tạm: giữ dữ liệu mẫu trong bộ nhớ ----------------
@@ -176,7 +183,13 @@ fun LibraryScreenContent(
     onComicClick: (Comic) -> Unit,
     onContinueClick: (RecentEntry) -> Unit,
     onToggleNotify: (FollowEntry) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    followedGroups: List<TranslatorGroupDto> = emptyList(),
+    onGroupClick: (TranslatorGroupDto) -> Unit = {},
+    downloadedChapters: List<OfflineChapterRecord> = emptyList(),
+    onOpenDownloaded: (OfflineChapterRecord) -> Unit = {},
+    onListenDownloaded: (OfflineChapterRecord) -> Unit = {},
+    onDeleteDownloaded: (OfflineChapterRecord) -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -229,28 +242,133 @@ fun LibraryScreenContent(
                         onToggleNotify = onToggleNotify
                     )
                 } else {
-                    // TODO: danh sách nhóm dịch đang theo dõi
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        contentAlignment = Alignment.TopCenter
-                    ) {
-                        Text(
-                            text = "Chưa theo dõi nhóm dịch nào",
-                            color = Color.White.copy(alpha = 0.7f),
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(top = 32.dp)
-                        )
+                    if (followedGroups.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Text(
+                                text = "Chưa theo dõi nhóm dịch nào",
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(top = 32.dp)
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp),
+                            verticalArrangement = Arrangement.spacedBy(ItemGap)
+                        ) {
+                            items(followedGroups, key = { it.id }) { grp ->
+                                LibraryRow(
+                                    coverUrl = grp.avatarUrl,
+                                    title = grp.name,
+                                    subtitle = grp.specialty.ifBlank { "Nhóm dịch trên DrawnRealm" },
+                                    subtitleColor = PurpleText,
+                                    caption = "${grp.followerCount} người theo dõi",
+                                    onClick = { onGroupClick(grp) },
+                                    trailing = {}
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            else -> RecentList(
+            2 -> RecentList(
                 entries = favorites,
                 onComicClick = onComicClick,
                 onContinueClick = onContinueClick
             )
+
+            else -> DownloadedList(
+                records = downloadedChapters,
+                onOpen = onOpenDownloaded,
+                onListen = onListenDownloaded,
+                onDelete = onDeleteDownloaded
+            )
+        }
+    }
+}
+
+// ---------------- Danh sách: TẢI VỀ (Offline - Khớp Frame 57:507 trên Figma) ----------------
+
+@Composable
+private fun ColumnScope.DownloadedList(
+    records: List<OfflineChapterRecord>,
+    onOpen: (OfflineChapterRecord) -> Unit,
+    onListen: (OfflineChapterRecord) -> Unit,
+    onDelete: (OfflineChapterRecord) -> Unit
+) {
+    if (records.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Chưa có truyện nào được tải về",
+                color = Color.White.copy(alpha = 0.75f),
+                fontSize = 15.sp
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(ItemGap)
+    ) {
+        items(records, key = { "${it.comicId}_${it.chapterNumber}" }) { rec ->
+            LibraryRow(
+                coverUrl = rec.coverUri,
+                title = rec.comicTitle,
+                subtitle = "Chương ${rec.chapterNumber} • Đã lưu Offline",
+                subtitleColor = PurpleText,
+                caption = if (rec.localPageUris.isNotEmpty()) "${rec.localPageUris.size} trang ảnh + Audio" else "Văn bản + Giọng đọc Offline",
+                onClick = { onOpen(rec) }
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF5C518))
+                            .clickable { onListen(rec) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Headphones,
+                            contentDescription = "Nghe Offline",
+                            tint = Color(0xFF0A112C),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ContinueButton(
+                        chapterNumber = rec.chapterNumber,
+                        onClick = { onOpen(rec) }
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Xóa bản tải",
+                        tint = Color(0xFFFF6B6B),
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clickable { onDelete(rec) }
+                    )
+                }
+            }
         }
     }
 }

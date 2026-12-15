@@ -19,8 +19,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,19 +92,38 @@ fun ReaderScreen(
     onPrevClick: () -> Unit,
     onNextClick: () -> Unit,
     modifier: Modifier = Modifier,
+    likeCountText: String = SAMPLE_LIKES,
+    commentCountText: String = SAMPLE_COMMENTS,
+    isLikedExternal: Boolean? = null,
+    cachedPageUrls: List<String> = emptyList(),
+    textContent: String = "",
+    isAudioPlaying: Boolean = false,
+    onToggleLike: (() -> Unit)? = null,
+    onListenClick: (() -> Unit)? = null,
+    onPagesDiscovered: (List<String>) -> Unit = {},
     onMenuClick: () -> Unit = {},
     onCommentClick: () -> Unit = {}
 ) {
     var reloadKey by remember { mutableIntStateOf(0) }
     var state by remember(comic.folder, chapterNumber) { mutableStateOf<PagesState>(PagesState.Loading) }
-    var liked by rememberSaveable(comic.id, chapterNumber) { mutableStateOf(false) }
+    var localLiked by rememberSaveable(comic.id, chapterNumber) { mutableStateOf(false) }
+    val liked = isLikedExternal ?: localLiked
 
-    // Tải danh sách ảnh (đã lọc + sắp xếp từ bé đến lớn) mỗi khi đổi truyện / chương
-    LaunchedEffect(comic.folder, chapterNumber, reloadKey) {
+    // Tải danh sách ảnh (ưu tiên cache từ Supabase DB, nếu chưa có thì dò từ Storage và lưu lại cache)
+    LaunchedEffect(comic.folder, chapterNumber, reloadKey, cachedPageUrls) {
+        if (cachedPageUrls.isNotEmpty()) {
+            state = PagesState.Success(cachedPageUrls)
+            return@LaunchedEffect
+        }
         state = PagesState.Loading
         state = try {
             val urls = ChapterRepository.listPageUrls(comic.folder, chapterNumber)
-            if (urls.isEmpty()) PagesState.Empty else PagesState.Success(urls)
+            if (urls.isEmpty()) {
+                PagesState.Empty
+            } else {
+                onPagesDiscovered(urls)
+                PagesState.Success(urls)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -154,10 +178,36 @@ fun ReaderScreen(
                         color = Color.White
                     )
 
-                    PagesState.Empty -> Message(
-                        text = "Chương này chưa có ảnh",
-                        modifier = Modifier.align(Alignment.Center)
-                    )
+                    PagesState.Empty -> {
+                        if (textContent.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 22.dp, vertical = 14.dp)
+                                    .padding(bottom = 120.dp)
+                            ) {
+                                Text(
+                                    text = "${comic.title} - Chương $chapterNumber",
+                                    color = Color(0xFFF5C518),
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = textContent,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    fontSize = 17.sp,
+                                    lineHeight = 28.sp
+                                )
+                            }
+                        } else {
+                            Message(
+                                text = "Chương này chưa có ảnh",
+                                modifier = Modifier.align(Alignment.Center)
+                            )
+                        }
+                    }
 
                     PagesState.Error -> Message(
                         text = "Không tải được chương. Bấm để thử lại",
@@ -204,12 +254,14 @@ fun ReaderScreen(
             RemoteIcon(
                 url = if (liked) ICON_HEART_RED else ICON_HEART_OUTLINE,
                 size = 24.dp,
-                modifier = Modifier.clickable { liked = !liked },
+                modifier = Modifier.clickable {
+                    if (onToggleLike != null) onToggleLike() else localLiked = !localLiked
+                },
                 contentDescription = "Thích"
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = SAMPLE_LIKES,
+                text = likeCountText,
                 color = if (liked) HeartRed else Color.White,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
@@ -225,11 +277,37 @@ fun ReaderScreen(
                 RemoteIcon(url = ICON_COMMENT, size = 24.dp, contentDescription = "Bình luận")
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = SAMPLE_COMMENTS,
+                    text = commentCountText,
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
+            }
+
+            if (onListenClick != null) {
+                Spacer(modifier = Modifier.width(14.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isAudioPlaying) Color(0xFFF5C518) else Color.White.copy(alpha = 0.14f))
+                        .clickable(onClick = onListenClick)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = "Nghe truyện",
+                        tint = if (isAudioPlaying) Navy else Color(0xFFF5C518),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Nghe",
+                        color = if (isAudioPlaying) Navy else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.weight(1f))

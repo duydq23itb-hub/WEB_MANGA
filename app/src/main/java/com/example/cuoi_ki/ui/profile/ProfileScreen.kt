@@ -1,5 +1,10 @@
 package com.example.cuoi_ki.ui.profile
 
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +27,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -125,7 +137,13 @@ fun ProfileScreen(
     onEditingChange: (Boolean) -> Unit,
     onSave: (profile: UserProfile, newPassword: String) -> Unit,
     onLogoutClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    statusMessage: String? = null,
+    isAdmin: Boolean = false,
+    onOpenAdminClick: () -> Unit = {},
+    onPickAvatarUri: (Uri) -> Unit = {},
+    onCaptureAvatarBitmap: (Bitmap) -> Unit = {},
+    onRemoveAvatar: () -> Unit = {}
 ) {
     if (editing) {
         EditProfileScreen(
@@ -135,6 +153,9 @@ fun ProfileScreen(
                 onSave(updated, newPassword)
                 onEditingChange(false)
             },
+            onPickAvatarUri = onPickAvatarUri,
+            onCaptureAvatarBitmap = onCaptureAvatarBitmap,
+            onRemoveAvatar = onRemoveAvatar,
             modifier = modifier
         )
     } else {
@@ -142,6 +163,9 @@ fun ProfileScreen(
             profile = profile,
             onEditClick = { onEditingChange(true) },
             onLogoutClick = onLogoutClick,
+            statusMessage = statusMessage,
+            isAdmin = isAdmin,
+            onOpenAdminClick = onOpenAdminClick,
             modifier = modifier
         )
     }
@@ -154,7 +178,10 @@ fun ProfileScreenContent(
     profile: UserProfile,
     onEditClick: () -> Unit,
     onLogoutClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    statusMessage: String? = null,
+    isAdmin: Boolean = false,
+    onOpenAdminClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -247,7 +274,39 @@ fun ProfileScreenContent(
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
+
+            if (!statusMessage.isNullOrBlank()) {
+                Text(
+                    text = statusMessage,
+                    color = Color(0xFFFFE347),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            if (isAdmin) {
+                Button(
+                    onClick = onOpenAdminClick,
+                    modifier = Modifier
+                        .fillMaxWidth(0.8f)
+                        .height(44.dp),
+                    shape = RoundedCornerShape(15.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF4F3FC8),
+                        contentColor = Color.White
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(0.dp)
+                ) {
+                    Text(
+                        text = "Quản trị hệ thống (Admin)",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+            }
 
             // Nút Đăng xuất
             Button(
@@ -311,12 +370,16 @@ private fun Avatar(profile: UserProfile, modifier: Modifier = Modifier) {
 
 // ---------------- Màn chỉnh sửa thông tin (theo Figma) ----------------
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditProfileScreen(
     profile: UserProfile,
     onBackClick: () -> Unit,
     onDoneClick: (profile: UserProfile, newPassword: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPickAvatarUri: (Uri) -> Unit = {},
+    onCaptureAvatarBitmap: (Bitmap) -> Unit = {},
+    onRemoveAvatar: () -> Unit = {}
 ) {
     var name by rememberSaveable { mutableStateOf(profile.userName) }
     var phone by rememberSaveable { mutableStateOf(profile.phone) }
@@ -327,6 +390,23 @@ fun EditProfileScreen(
     var confirm by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var showError by rememberSaveable { mutableStateOf(false) }
+    var showAvatarSheet by rememberSaveable { mutableStateOf(false) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onPickAvatarUri(uri)
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) {
+            onCaptureAvatarBitmap(bmp)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -360,7 +440,17 @@ fun EditProfileScreen(
                 .padding(horizontal = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Avatar(profile = profile.copy(userName = name))
+            Avatar(
+                profile = profile.copy(userName = name),
+                modifier = Modifier.clickable { showAvatarSheet = true }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Chạm để đổi ảnh đại diện",
+                color = YellowButton,
+                fontSize = 12.sp,
+                modifier = Modifier.clickable { showAvatarSheet = true }
+            )
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -458,6 +548,82 @@ fun EditProfileScreen(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold
             )
+        }
+    }
+
+    // Bottom Sheet "Chỉnh sửa ảnh" khớp 100% Frame 127:143 trên Figma
+    if (showAvatarSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAvatarSheet = false },
+            containerColor = Color(0xFF111827),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+                    .padding(bottom = 28.dp)
+            ) {
+                Text(
+                    text = "Ảnh đại diện",
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 14.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            showAvatarSheet = false
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                        .padding(vertical = 14.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = YellowButton)
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text("Tải ảnh lên từ thư viện", color = Color.White, fontSize = 16.sp)
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            showAvatarSheet = false
+                            cameraLauncher.launch(null)
+                        }
+                        .padding(vertical = 14.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color(0xFF2D9CFF))
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text("Chụp ảnh mới", color = Color.White, fontSize = 16.sp)
+                }
+
+                if (profile.avatarUrl.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showAvatarSheet = false
+                                onRemoveAvatar()
+                            }
+                            .padding(vertical = 14.dp, horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = ErrorRed)
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text("Gỡ ảnh hiện tại", color = ErrorRed, fontSize = 16.sp)
+                    }
+                }
+            }
         }
     }
 }

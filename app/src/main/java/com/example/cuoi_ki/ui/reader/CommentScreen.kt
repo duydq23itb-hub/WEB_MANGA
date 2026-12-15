@@ -23,6 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -203,6 +206,9 @@ fun CommentScreenContent(
     onLikeClick: (Comment) -> Unit,
     onDislikeClick: (Comment) -> Unit,
     modifier: Modifier = Modifier,
+    replyingTo: Comment? = null,
+    replies: List<Comment> = emptyList(),
+    onCloseReplies: () -> Unit = {},
     onReplyClick: (Comment) -> Unit = {},
     onMoreClick: (Comment) -> Unit = {},
     onEmojiClick: () -> Unit = {}
@@ -241,21 +247,73 @@ fun CommentScreenContent(
             )
         }
 
-        SortTabs(selected = sort, onSelect = onSortChange)
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            items(comments, key = { it.id }) { comment ->
-                CommentItem(
-                    comment = comment,
-                    onLikeClick = { onLikeClick(comment) },
-                    onDislikeClick = { onDislikeClick(comment) },
-                    onReplyClick = { onReplyClick(comment) },
-                    onMoreClick = { onMoreClick(comment) }
+        if (replyingTo != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0A112C))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PHẢN HỒI (${replies.size}) • @${replyingTo.userName}",
+                    color = Color(0xFFFFE347),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
                 )
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Đóng phản hồi",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable(onClick = onCloseReplies)
+                )
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                item {
+                    CommentItem(
+                        comment = replyingTo,
+                        onLikeClick = { onLikeClick(replyingTo) },
+                        onDislikeClick = { onDislikeClick(replyingTo) },
+                        onReplyClick = {},
+                        onMoreClick = { onMoreClick(replyingTo) }
+                    )
+                }
+                items(replies, key = { it.id }) { rep ->
+                    Box(modifier = Modifier.padding(start = 24.dp)) {
+                        CommentItem(
+                            comment = rep,
+                            onLikeClick = { onLikeClick(rep) },
+                            onDislikeClick = { onDislikeClick(rep) },
+                            onReplyClick = {},
+                            onMoreClick = { onMoreClick(rep) }
+                        )
+                    }
+                }
+            }
+        } else {
+            SortTabs(selected = sort, onSelect = onSortChange)
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                items(comments, key = { it.id }) { comment ->
+                    CommentItem(
+                        comment = comment,
+                        onLikeClick = { onLikeClick(comment) },
+                        onDislikeClick = { onDislikeClick(comment) },
+                        onReplyClick = { onReplyClick(comment) },
+                        onMoreClick = { onMoreClick(comment) }
+                    )
+                }
             }
         }
 

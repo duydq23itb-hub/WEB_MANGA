@@ -84,8 +84,13 @@ private val TopCurveShape = GenericShape { size, _ ->
 fun LoginScreen(
     onBackClick: () -> Unit = {},
     onLoginClick: (username: String, password: String) -> Unit = { _, _ -> },
+    onLoginWithRemember: ((username: String, password: String, rememberMe: Boolean) -> Unit)? = null,
     onForgotPasswordClick: () -> Unit = {},
-    onRegisterClick: () -> Unit = {}
+    onForgotPasswordWithInput: ((usernameOrEmail: String) -> Unit)? = null,
+    onRegisterClick: () -> Unit = {},
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    infoMessage: String? = null
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -222,7 +227,24 @@ fun LoginScreen(
                     color = Color.White,
                     fontSize = 13.sp,
                     textDecoration = TextDecoration.Underline,
-                    modifier = Modifier.clickable(onClick = onForgotPasswordClick)
+                    modifier = Modifier.clickable {
+                        if (onForgotPasswordWithInput != null) {
+                            onForgotPasswordWithInput(username)
+                        } else {
+                            onForgotPasswordClick()
+                        }
+                    }
+                )
+            }
+
+            if (!errorMessage.isNullOrBlank() || !infoMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = errorMessage ?: infoMessage.orEmpty(),
+                    color = if (!errorMessage.isNullOrBlank()) Color(0xFFFF6B6B) else Color(0xFFFFE347),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 34.dp)
                 )
             }
 
@@ -231,7 +253,16 @@ fun LoginScreen(
 
             // Nút Đăng nhập: 291 x 42, bo góc 15
             Button(
-                onClick = { onLoginClick(username, password) },
+                onClick = {
+                    if (!isLoading) {
+                        if (onLoginWithRemember != null) {
+                            onLoginWithRemember(username, password, rememberMe)
+                        } else {
+                            onLoginClick(username, password)
+                        }
+                    }
+                },
+                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth(291f / 375f)
                     .height(42.dp),
@@ -244,7 +275,7 @@ fun LoginScreen(
                 elevation = ButtonDefaults.buttonElevation(0.dp)
             ) {
                 Text(
-                    text = "Đăng nhập",
+                    text = if (isLoading) "Đang đăng nhập..." else "Đăng nhập",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold
                 )

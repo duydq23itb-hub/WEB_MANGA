@@ -107,12 +107,15 @@ private val BackgroundBrush = Brush.verticalGradient(
 @Composable
 fun HomeScreen(
     modifier: Modifier = Modifier,
+    heroComics: List<Comic> = sampleComics.take(5),
+    trendingComics: List<Comic> = sampleComics,
+    favoriteComics: List<Comic> = sampleComics.drop(1) + sampleComics.take(1),
     onComicClick: (Comic) -> Unit = {},
     onSearchClick: () -> Unit = {}
 ) {
-    val heroComics = remember { sampleComics.take(5) }
-    val trending = remember { sampleComics }
-    val favorites = remember { sampleComics.drop(1) + sampleComics.take(1) }
+    val safeHero = if (heroComics.isNotEmpty()) heroComics else sampleComics.take(5)
+    val safeTrending = if (trendingComics.isNotEmpty()) trendingComics else sampleComics
+    val safeFavorites = if (favoriteComics.isNotEmpty()) favoriteComics else sampleComics
 
     Box(
         modifier = modifier
@@ -126,15 +129,15 @@ fun HomeScreen(
         ) {
             item {
                 HeroCarousel(
-                    comics = heroComics,
+                    comics = safeHero,
                     onComicClick = onComicClick,
                     onSearchClick = onSearchClick
                 )
             }
             item { Spacer(modifier = Modifier.height(16.dp)) }
-            item { ComicSection(title = "Thịnh hành", comics = trending, onComicClick = onComicClick) }
+            item { ComicSection(title = "Thịnh hành", comics = safeTrending, onComicClick = onComicClick) }
             item { Spacer(modifier = Modifier.height(18.dp)) }
-            item { ComicSection(title = "Được yêu thích", comics = favorites, onComicClick = onComicClick) }
+            item { ComicSection(title = "Được yêu thích", comics = safeFavorites, onComicClick = onComicClick) }
         }
     }
 }
