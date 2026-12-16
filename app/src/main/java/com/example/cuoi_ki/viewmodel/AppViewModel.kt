@@ -25,6 +25,7 @@ import com.example.cuoi_ki.ui.library.FollowEntry
 import com.example.cuoi_ki.ui.library.RecentEntry
 import com.example.cuoi_ki.ui.profile.UserProfile
 import com.example.cuoi_ki.ui.profile.sampleProfile
+import com.example.cuoi_ki.ui.reader.ChapterRepository
 import com.example.cuoi_ki.ui.reader.Comment
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,7 +49,10 @@ data class AppUiState(
     val chaptersByComicId: Map<Int, List<ChapterDto>> = emptyMap(),
     val progressByComicId: Map<Int, UserComicProgressDto> = emptyMap(),
     val groupFollowById: Map<Int, UserGroupFollowDto> = emptyMap(),
+    val likedComicIds: Set<Int> = emptySet(),
     val likedChaptersKey: Set<String> = emptySet(),
+    val checkingChapterComicIds: Set<Int> = emptySet(),
+    val checkedStorageComicIds: Set<Int> = emptySet(),
     val userRatings: Map<Int, Int> = emptyMap(),
     val viewedComicIdsInSession: Set<Int> = emptySet(),
 
@@ -87,6 +91,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         loadRecentSearches()
+        loadSavedLikes()
         refreshOfflineDownloads()
         bootstrap()
     }
@@ -313,6 +318,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun loadPersonalData(userId: String) {
+        loadSavedLikes(userId)
         val progress = runCatching { comicRepo.getUserProgressList(userId) }.getOrDefault(emptyList())
         val groupFollows = runCatching { comicRepo.getUserGroupFollows(userId) }.getOrDefault(emptyList())
         val reactions = runCatching { comicRepo.getUserCommentReactions(userId) }.getOrDefault(emptyMap())
@@ -327,8 +333,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun loadSavedLikes(userId: String = authRepo.currentUserId() ?: "guest") {
+        val comicIds = prefs.getStringSet("liked_comics_$userId", emptySet())
+            ?.mapNotNull { it.toIntOrNull() }
+            ?.toSet()
+            .orEmpty()
+        val chapKeys = prefs.getStringSet("liked_chaps_$userId", emptySet()).orEmpty()
+        _uiState.update { it.copy(likedComicIds = comicIds, likedChaptersKey = chapKeys) }
+    }
+
+    private fun persistSavedLikes(comicIds: Set<Int>, chapKeys: Set<String>) {
+        val userId = authRepo.currentUserId() ?: "guest"
+        prefs.edit()
+            .putStringSet("liked_comics_$userId", comicIds.map { it.toString() }.toSet())
+            .putStringSet("liked_chaps_$userId", chapKeys)
+            .apply()
+    }
+
     fun onViewComicDetail(comicId: Int) {
         ensureChaptersLoaded(comicId)
+        viewModelScope.launch {
+            // Luôn kiểm tra lại số lượt tim (like_count) mới nhất từ CSDL Supabase để hiển thị chính xác
+            val latestLikes = comicRepo.fetchComicLikeCountFromDb(comicId)
+            if (latestLikes != null) {
+                _uiState.update { s ->
+                    s.copy(
+                        comicsDto = s.comicsDto.map {
+                            if (it.id == comicId) it.copy(likeCount = latestLikes) else it
+                        }
+                    )
+                }
+            }
+        }
         if (comicId in _uiState.value.viewedComicIdsInSession) return
         val dto = comicDtoOf(comicId) ?: return
         _uiState.update { it.copy(viewedComicIdsInSession = it.viewedComicIdsInSession + comicId) }
@@ -364,14 +400,65 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun ensureChaptersLoaded(comicId: Int) {
-        if (_uiState.value.chaptersByComicId.containsKey(comicId)) return
+    /**
+     * Lấy đường link ảnh/thư mục của truyện trên Supabase Storage để dò tên các thư mục "chap <số>" thực tế,
+     * sau đó ghép với metadata (audio/text/lượt tim) từ bảng chapters trong CSDL để hiển thị đúng số chương thật.
+     */
+    fun ensureChaptersLoaded(comicId: Int, forceRefresh: Boolean = false) {
+        if (!forceRefresh && comicId in _uiState.value.checkedStorageComicIds) return
+        if (comicId in _uiState.value.checkingChapterComicIds) return
+
         viewModelScope.launch {
-            val chaps = runCatching { comicRepo.getChaptersForComic(comicId) }.getOrDefault(emptyList())
-            if (chaps.isNotEmpty()) {
-                _uiState.update {
-                    it.copy(chaptersByComicId = it.chaptersByComicId + (comicId to chaps))
-                }
+            _uiState.update { it.copy(checkingChapterComicIds = it.checkingChapterComicIds + comicId) }
+
+            val comicDto = comicDtoOf(comicId)
+            val fallbackUi = sampleComics.find { it.id == comicId }
+            val comicLinkOrFolder = comicDto?.coverUrl?.takeIf { it.isNotBlank() }
+                ?: comicDto?.folder?.takeIf { it.isNotBlank() }
+                ?: fallbackUi?.coverUrl.orEmpty()
+
+            val storageChapNums = runCatching {
+                ChapterRepository.listChapterNumbers(comicLinkOrFolder)
+            }.getOrDefault(emptyList())
+
+            val dbChaps = runCatching {
+                comicRepo.getChaptersForComic(comicId)
+            }.getOrDefault(emptyList())
+            val dbByNum = dbChaps.associateBy { it.chapterNumber }
+
+            // Giữ các chương thực tế tồn tại thư mục "chap <số>" trên Storage + các chương Admin tự upload thêm (id > 123 hoặc có file MP3)
+            val adminCustomChaps = dbChaps.filter { it.audioUrl.isNotBlank() || it.id > 123 }
+            val mergedNumbers = (storageChapNums + adminCustomChaps.map { it.chapterNumber })
+                .distinct()
+                .sortedDescending()
+
+            val resolvedChapters = mergedNumbers.map { num ->
+                dbByNum[num] ?: ChapterDto(
+                    comicId = comicId,
+                    chapterNumber = num,
+                    title = "Chương $num",
+                    thumbUrl = comicDto?.coverUrl ?: fallbackUi?.coverUrl.orEmpty(),
+                    likeCount = comicDto?.likeCount ?: 0,
+                    publishedDate = "Mới cập nhật"
+                )
+            }
+
+            val detectedMax = resolvedChapters.maxOfOrNull { it.chapterNumber } ?: 0
+            if (detectedMax > 0) {
+                comicRepo.syncDetectedChapterCountToDb(comicId, detectedMax)
+            }
+
+            _uiState.update { s ->
+                s.copy(
+                    chaptersByComicId = s.chaptersByComicId + (comicId to resolvedChapters),
+                    checkingChapterComicIds = s.checkingChapterComicIds - comicId,
+                    checkedStorageComicIds = s.checkedStorageComicIds + comicId,
+                    comicsDto = if (detectedMax > 0) {
+                        s.comicsDto.map { c ->
+                            if (c.id == comicId) c.copy(totalChapters = detectedMax) else c
+                        }
+                    } else s.comicsDto
+                )
             }
         }
     }
@@ -420,10 +507,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value.comicsDto.find { it.id == comicId }
 
     fun totalChaptersOf(comicId: Int): Int {
-        val loaded = _uiState.value.chaptersByComicId[comicId]?.maxOfOrNull { it.chapterNumber }
+        val checked = comicId in _uiState.value.checkedStorageComicIdSet()
+        val loadedList = _uiState.value.chaptersByComicId[comicId]
+        if (checked && loadedList != null) {
+            return loadedList.maxOfOrNull { it.chapterNumber } ?: 0
+        }
+        val loaded = loadedList?.maxOfOrNull { it.chapterNumber }
         val fromComic = comicDtoOf(comicId)?.totalChapters
-        return loaded ?: fromComic ?: 43
+        return loaded ?: fromComic ?: 1
     }
+
+    private fun AppUiState.checkedStorageComicIdSet(): Set<Int> = checkedStorageComicIds
 
     fun uiChaptersFor(comic: Comic): List<Chapter> {
         val progress = _uiState.value.progressByComicId[comic.id]
@@ -431,24 +525,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val bookmarkedSet = progress?.bookmarkedChapters?.toSet() ?: emptySet()
         val dtos = _uiState.value.chaptersByComicId[comic.id]
 
-        if (!dtos.isNullOrEmpty()) {
+        if (dtos != null) {
+            if (dtos.isEmpty()) return emptyList()
             val maxChap = dtos.maxOf { it.chapterNumber }
             return dtos.sortedByDescending { it.chapterNumber }.map {
                 it.toUiChapter(comic.coverUrl, readSet, bookmarkedSet, maxChap)
             }
         }
 
-        val total = comicDtoOf(comic.id)?.totalChapters?.coerceAtMost(50) ?: 10
-        return (total downTo 1).map { num ->
-            Chapter(
-                number = num,
-                date = "05-05-2025",
-                thumbUrl = comic.coverUrl,
-                isRead = num in readSet,
-                isBookmarked = num in bookmarkedSet,
-                isNew = num == total
-            )
-        }
+        // Trong lúc đang dò các thư mục chap thực tế trên Storage, trả về danh sách rỗng để hiển thị vòng xoay tải thay vì số chương giả
+        return emptyList()
     }
 
     fun genreChipsFor(comicId: Int): List<Pair<String, Color>> {
@@ -485,13 +571,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun latestChapterLabel(comic: Comic): String {
-        val total = comicDtoOf(comic.id)?.totalChapters ?: ((comic.id * 37) % 100 + 10)
+        val loaded = _uiState.value.chaptersByComicId[comic.id]
+        if (loaded != null) {
+            val maxChap = loaded.maxOfOrNull { it.chapterNumber }
+            return if (maxChap != null) "Chương $maxChap" else "Đang cập nhật"
+        }
+        val total = comicDtoOf(comic.id)?.totalChapters ?: 1
         return "Chương $total"
     }
 
     fun continueChapterFor(comicId: Int): Int {
         val p = _uiState.value.progressByComicId[comicId]
-        return p?.bookmarkedChapters?.maxOrNull() ?: p?.lastChapterNumber ?: 1
+        val available = _uiState.value.chaptersByComicId[comicId]?.map { it.chapterNumber }.orEmpty()
+        val preferred = p?.bookmarkedChapters?.maxOrNull() ?: p?.lastChapterNumber ?: 1
+        return if (available.isNotEmpty()) {
+            if (preferred in available) preferred else available.minOrNull() ?: 1
+        } else {
+            preferred
+        }
     }
 
     // =========================================================================
@@ -562,6 +659,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleLikeComic(comicId: Int) {
+        val currentlyLiked = comicId in _uiState.value.likedComicIds
+        val delta = if (currentlyLiked) -1 else 1
+        val comic = comicDtoOf(comicId) ?: return
+
+        val nextLikedSet = if (currentlyLiked) {
+            _uiState.value.likedComicIds - comicId
+        } else {
+            _uiState.value.likedComicIds + comicId
+        }
+        persistSavedLikes(nextLikedSet, _uiState.value.likedChaptersKey)
+
+        _uiState.update { state ->
+            state.copy(
+                likedComicIds = nextLikedSet,
+                comicsDto = state.comicsDto.map {
+                    if (it.id == comicId) it.copy(likeCount = (it.likeCount + delta).coerceAtLeast(0)) else it
+                }
+            )
+        }
+
+        viewModelScope.launch {
+            val dbVerifiedLikes = comicRepo.toggleComicLikeInDb(comic, delta)
+            _uiState.update { state ->
+                state.copy(
+                    comicsDto = state.comicsDto.map {
+                        if (it.id == comicId) it.copy(likeCount = dbVerifiedLikes) else it
+                    }
+                )
+            }
+        }
+    }
+
     fun toggleLikeCurrentChapter(comicId: Int, chapterNumber: Int) {
         val key = "${comicId}_$chapterNumber"
         val currentlyLiked = key in _uiState.value.likedChaptersKey
@@ -571,8 +701,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val chaps = _uiState.value.chaptersByComicId[comicId].orEmpty()
         val chapter = chaps.find { it.chapterNumber == chapterNumber }
 
+        val nextKeys = if (currentlyLiked) {
+            _uiState.value.likedChaptersKey - key
+        } else {
+            _uiState.value.likedChaptersKey + key
+        }
+        persistSavedLikes(_uiState.value.likedComicIds, nextKeys)
+
         _uiState.update { state ->
-            val nextKeys = if (currentlyLiked) state.likedChaptersKey - key else state.likedChaptersKey + key
             val nextComics = state.comicsDto.map {
                 if (it.id == comicId) it.copy(likeCount = (it.likeCount + delta).coerceAtLeast(0)) else it
             }
@@ -591,9 +727,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        if (comic != null && chapter != null) {
+        if (comic != null) {
             viewModelScope.launch {
-                comicRepo.toggleChapterLike(comic, chapter, delta)
+                val (verifiedComicLikes, verifiedChapLikes) =
+                    comicRepo.toggleChapterLike(comic, chapter, chapterNumber, delta)
+                _uiState.update { state ->
+                    val latestChaps = state.chaptersByComicId[comicId].orEmpty()
+                    state.copy(
+                        comicsDto = state.comicsDto.map {
+                            if (it.id == comicId) it.copy(likeCount = verifiedComicLikes) else it
+                        },
+                        chaptersByComicId = state.chaptersByComicId + (comicId to latestChaps.map {
+                            if (it.chapterNumber == chapterNumber) it.copy(likeCount = verifiedChapLikes) else it
+                        })
+                    )
+                }
             }
         }
     }
@@ -1159,10 +1307,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             result.onSuccess {
-                val refreshedChaps = runCatching { comicRepo.getChaptersForComic(comicId) }.getOrDefault(emptyList())
                 _uiState.update { s ->
                     s.copy(
-                        chaptersByComicId = s.chaptersByComicId + (comicId to refreshedChaps),
+                        checkedStorageComicIds = s.checkedStorageComicIds - comicId,
                         adminStatusMessage = if (isEdit) {
                             "Đã cập nhật Chương $chapterNumber!"
                         } else {
@@ -1170,6 +1317,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     )
                 }
+                ensureChaptersLoaded(comicId, forceRefresh = true)
                 loadPublicCatalog()
             }.onFailure { e ->
                 _uiState.update { it.copy(adminStatusMessage = "Lỗi lưu chương: ${e.message}") }
@@ -1181,13 +1329,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { comicRepo.adminDeleteChapter(comicId, chapterNumber) }
                 .onSuccess {
-                    val refreshedChaps = runCatching { comicRepo.getChaptersForComic(comicId) }.getOrDefault(emptyList())
                     _uiState.update { s ->
                         s.copy(
-                            chaptersByComicId = s.chaptersByComicId + (comicId to refreshedChaps),
+                            checkedStorageComicIds = s.checkedStorageComicIds - comicId,
                             adminStatusMessage = "Đã xóa Chương $chapterNumber của truyện #$comicId"
                         )
                     }
+                    ensureChaptersLoaded(comicId, forceRefresh = true)
                     loadPublicCatalog()
                 }
                 .onFailure { e ->
