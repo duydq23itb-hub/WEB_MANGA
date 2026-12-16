@@ -215,17 +215,77 @@ class ComicRepository {
         return rounded
     }
 
-    suspend fun toggleChapterLike(comic: ComicDto, chapter: ChapterDto, delta: Int) {
-        val newChapLikes = (chapter.likeCount + delta).coerceAtLeast(0)
-        val newComicLikes = (comic.likeCount + delta).coerceAtLeast(0)
+    /**
+     * Kiểm tra trực tiếp số lượt tim (like_count) mới nhất của truyện từ CSDL Supabase
+     */
+    suspend fun fetchComicLikeCountFromDb(comicId: Int): Int? {
+        return runCatching {
+            client.from("comics")
+                .select { filter { eq("id", comicId) } }
+                .decodeList<ComicDto>()
+                .firstOrNull()
+                ?.likeCount
+        }.getOrNull()
+    }
+
+    /**
+     * Thả tim / Bỏ tim ở màn Chi tiết truyện -> cập nhật trực tiếp cột like_count trong CSDL và đọc lại giá trị chuẩn từ CSDL
+     */
+    suspend fun toggleComicLikeInDb(comic: ComicDto, delta: Int): Int {
+        val currentDbLikes = fetchComicLikeCountFromDb(comic.id) ?: comic.likeCount
+        val nextLikes = (currentDbLikes + delta).coerceAtLeast(0)
         runCatching {
-            if (chapter.id > 0) {
+            client.from("comics").update({ set("like_count", nextLikes) }) {
+                filter { eq("id", comic.id) }
+            }
+        }
+        return fetchComicLikeCountFromDb(comic.id) ?: nextLikes
+    }
+
+    /**
+     * Thả tim / Bỏ tim ở màn Đọc chương -> cập nhật cả bảng chapters & bảng comics trong CSDL rồi trả về số tim chuẩn từ CSDL
+     */
+    suspend fun toggleChapterLike(
+        comic: ComicDto,
+        chapter: ChapterDto?,
+        chapterNumber: Int,
+        delta: Int
+    ): Pair<Int, Int> {
+        val currentComicLikes = fetchComicLikeCountFromDb(comic.id) ?: comic.likeCount
+        val newComicLikes = (currentComicLikes + delta).coerceAtLeast(0)
+
+        val currentChapLikes = chapter?.likeCount ?: currentComicLikes
+        val newChapLikes = (currentChapLikes + delta).coerceAtLeast(0)
+
+        runCatching {
+            if (chapter != null && chapter.id > 0) {
                 client.from("chapters").update({ set("like_count", newChapLikes) }) {
                     filter { eq("id", chapter.id) }
+                }
+            } else {
+                client.from("chapters").update({ set("like_count", newChapLikes) }) {
+                    filter {
+                        eq("comic_id", comic.id)
+                        eq("chapter_number", chapterNumber)
+                    }
                 }
             }
             client.from("comics").update({ set("like_count", newComicLikes) }) {
                 filter { eq("id", comic.id) }
+            }
+        }
+        val verifiedComicLikes = fetchComicLikeCountFromDb(comic.id) ?: newComicLikes
+        return verifiedComicLikes to newChapLikes
+    }
+
+    /**
+     * Đồng bộ tổng số chương thực tế dò được từ các thư mục "chap <số>" trên Storage về cột total_chapters trong CSDL
+     */
+    suspend fun syncDetectedChapterCountToDb(comicId: Int, maxChapterNumber: Int) {
+        if (maxChapterNumber <= 0) return
+        runCatching {
+            client.from("comics").update({ set("total_chapters", maxChapterNumber) }) {
+                filter { eq("id", comicId) }
             }
         }
     }

@@ -197,7 +197,9 @@ fun MainScreen(
                         ?: chapDto?.pageUrls.orEmpty()
                     val resolvedText = offlineRec?.textContent?.takeIf { it.isNotBlank() }
                         ?: chapDto?.textContent.orEmpty()
-                    val likeCountVal = chapDto?.likeCount ?: 34300
+                    val likeCountVal = chapDto?.likeCount
+                        ?: appViewModel.comicDtoOf(comic.id)?.likeCount
+                        ?: 0
                     val rootComments = remember(uiState.currentChapterComments, uiState.commentReactions) {
                         appViewModel.rootUiComments()
                     }
@@ -321,6 +323,11 @@ fun MainScreen(
                         onRateComic = { stars ->
                             appViewModel.rateComic(comic.id, stars)
                         },
+                        isComicLiked = comic.id in uiState.likedComicIds,
+                        onToggleComicLike = {
+                            appViewModel.toggleLikeComic(comic.id)
+                        },
+                        isCheckingChapters = comic.id in uiState.checkingChapterComicIds,
                         onChapterClick = { readingChapter = it.number },
                         onComicClick = { selectedComicId = it.id },
                         onGroupClick = {

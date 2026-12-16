@@ -200,6 +200,9 @@ fun ComicDetailScreen(
     onDownloadChapterClick: ((Chapter) -> Unit)? = null,
     userRating: Int = 0,
     onRateComic: ((Int) -> Unit)? = null,
+    isComicLiked: Boolean = false,
+    onToggleComicLike: (() -> Unit)? = null,
+    isCheckingChapters: Boolean = false,
     onChapterClick: (Chapter) -> Unit = {},
     onComicClick: (Comic) -> Unit = {},    // bấm vào truyện ở tab "Tương tự"
     onGroupClick: () -> Unit = {}          // bấm vào tên nhóm dịch -> mở màn Nhóm dịch
@@ -335,17 +338,30 @@ fun ComicDetailScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Lượt thích + điểm đánh giá (bấm vào sao để chấm điểm 1-5 sao)
+                    // Lượt thích (check từ CSDL & bấm thả tim trực tiếp) + điểm đánh giá (1-5 sao)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        RemoteIcon(url = ICON_HEART_RED, size = 20.dp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = comic.likes,
-                            color = HeartRed,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = onToggleComicLike != null) {
+                                    onToggleComicLike?.invoke()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RemoteIcon(
+                                url = if (isComicLiked || onToggleComicLike == null) ICON_HEART_RED else AssetLinks.HEART,
+                                size = 20.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = comic.likes,
+                                color = if (isComicLiked || onToggleComicLike == null) HeartRed else Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -449,29 +465,51 @@ fun ComicDetailScreen(
                             .clip(RoundedCornerShape(16.dp))
                             .background(PanelFill)
                     ) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            // đáy chừa chỗ cho phần khung bị thanh điều hướng che
-                            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 48.dp),
-                            verticalArrangement = Arrangement.spacedBy(ChapterItemGap)
-                        ) {
-                            itemsIndexed(chapters, key = { _, chapter -> chapter.number }) { index, chapter ->
-                                ChapterItem(
-                                    chapter = chapter,
-                                    isDownloaded = chapter.number in downloadedChapters,
-                                    isDownloading = chapter.number in downloadingChapters,
-                                    onClick = { onChapterClick(chapter) },
-                                    onDownloadClick = onDownloadChapterClick?.let { cb ->
-                                        { cb(chapter) }
-                                    },
-                                    onBookmarkClick = {
-                                        if (onToggleChapterBookmark != null) {
-                                            onToggleChapterBookmark(chapter)
-                                        } else {
-                                            localChapters[index] = chapter.copy(isBookmarked = !chapter.isBookmarked)
-                                        }
-                                    }
+                        if (isCheckingChapters && chapters.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = RatingYellow, modifier = Modifier.size(28.dp))
+                            }
+                        } else if (chapters.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Chưa có thư mục chap nào trong kho truyện trên Supabase",
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    fontSize = 14.sp
                                 )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                // đáy chừa chỗ cho phần khung bị thanh điều hướng che
+                                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 48.dp),
+                                verticalArrangement = Arrangement.spacedBy(ChapterItemGap)
+                            ) {
+                                itemsIndexed(chapters, key = { _, chapter -> chapter.number }) { index, chapter ->
+                                    ChapterItem(
+                                        chapter = chapter,
+                                        isDownloaded = chapter.number in downloadedChapters,
+                                        isDownloading = chapter.number in downloadingChapters,
+                                        onClick = { onChapterClick(chapter) },
+                                        onDownloadClick = onDownloadChapterClick?.let { cb ->
+                                            { cb(chapter) }
+                                        },
+                                        onBookmarkClick = {
+                                            if (onToggleChapterBookmark != null) {
+                                                onToggleChapterBookmark(chapter)
+                                            } else {
+                                                localChapters[index] = chapter.copy(isBookmarked = !chapter.isBookmarked)
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

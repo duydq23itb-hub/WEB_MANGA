@@ -60,6 +60,28 @@ class BackendLogicUnitTest {
     }
 
     @Test
+    fun chapterRepository_extractComicFolder_parsesSupabaseUrlAndRawFolder() {
+        val fullUrl =
+            "https://fcohsizpvtutziwiflub.supabase.co/storage/v1/object/public/truyen/Hiep%20si%20song%20vi%20ngay%20hom%20nay/bia.png"
+        assertEquals("Hiep si song vi ngay hom nay", ChapterRepository.extractComicFolder(fullUrl))
+        assertEquals("Chainsaw Man", ChapterRepository.extractComicFolder("Chainsaw Man"))
+    }
+
+    @Test
+    fun chapterRepository_parseChapterFolderNumbers_extractsSortedChapterNumbers() {
+        val entries = listOf(
+            "bia.png",
+            "Hiep si song vi ngay hom nay.png",
+            "chap 1",
+            "Chap 12",
+            "chap 2",
+            "chapter 3",
+            "4"
+        )
+        assertEquals(listOf(1, 2, 3, 4, 12), ChapterRepository.parseChapterFolderNumbers(entries))
+    }
+
+    @Test
     fun comicDto_toUiComic_mapsFieldsAndFallbackUrlsCorrectly() {
         val dto = ComicDto(
             id = 8,
